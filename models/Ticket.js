@@ -2,57 +2,86 @@ import mongoose from "mongoose";
 
 const ticketSchema = new mongoose.Schema(
   {
-    subject: { type: String, required: true },
-    description: { type: String, required: true },
+    subject: { type: String, required: true, trim: true },
+
+    description: { type: String, required: true, trim: true },
+
     status: {
       type: String,
       enum: ["open", "in-progress", "closed"],
-      default: "open"
+      default: "open",
     },
+
+    resolution: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+
+    resolvedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+
+    resolvedAt: {
+      type: Date,
+      default: null,
+    },
+
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
-      required: true
+      required: true,
     },
+
     organizationId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Organization",
-      required: true
-    }, 
-aiMeta: {
-    category: {
-        type: String,
-        default: "Other"
+      required: true,
     },
 
-    sentiment: {
+    reopenedCount: {
+      type: Number,
+      default: 0,
+    },
+
+    aiMeta: {
+      category: {
+        type: String,
+        default: "Other",
+      },
+
+      sentiment: {
         type: String,
         enum: ["positive", "neutral", "angry"],
-        default: "neutral"
-    },
+        default: "neutral",
+      },
 
-    urgencyScore: {
+      urgencyScore: {
         type: Number,
         min: 0,
         max: 100,
-        default: 50
-    },
+        default: 50,
+      },
 
-    confidence: {
+      confidence: {
         type: Number,
         min: 0,
         max: 1,
-        default: 0.5
-    },
+        default: 0.5,
+      },
 
-    reason: {
+      reason: {
         type: String,
-        default: ""
-    }
-}
-},
-  { timestamps: true }
+        default: "",
+      },
+    },
+  },
+  { timestamps: true },
 );
+
+ticketSchema.index({ organizationId: 1, status: 1 });
 
 ticketSchema.index({ organizationId: 1, createdBy: 1 });
 

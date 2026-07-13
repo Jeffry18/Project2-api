@@ -43,6 +43,11 @@ export const getTickets = async (req, res, next) => {
       organizationId: req.user.organizationId,
     };
 
+    // Users can only view tickets they created
+    if (req.user.role === "user") {
+      query.createdBy = req.user._id;
+    }
+
     // Filter by status
     if (status) {
       query.status = status;
@@ -78,6 +83,10 @@ export const getTickets = async (req, res, next) => {
     }
 
     const tickets = await Ticket.find(query)
+
+      .populate("createdBy", "name email")
+
+      .populate("resolvedBy", "name email")
 
       .sort({ createdAt: -1 })
 
@@ -133,7 +142,6 @@ export const getTicketById = async (req, res, next) => {
 
 export const updateTicket = async (req, res, next) => {
   try {
-    // Find ticket first
     const ticket = await Ticket.findOne({
       _id: req.params.id,
       organizationId: req.user.organizationId,
@@ -142,47 +150,146 @@ export const updateTicket = async (req, res, next) => {
     if (!ticket) {
       return res.status(404).json({
         success: false,
-        message: "Ticket not found",
+        message: "Ticket not found.",
       });
     }
 
-    // Prevent protected fields
-    const updates = { ...req.body };
+    /*
+    |--------------------------------------------------------------------------
+    | USER WORKFLOW
+    |--------------------------------------------------------------------------
+    */
 
-    delete updates.organizationId;
-    delete updates.createdBy;
-    delete updates.aiMeta;
-    delete updates._id;
+    if (req.user.role === "user") {
+      // User can only edit their own ticket
+      if (!ticket.createdBy.equals(req.user._id)) {
+        return res.status(403).json({
+          success: false,
+          message: "You can only edit your own tickets.",
+        });
+      }
 
-    // Check if AI should run again
-    const subjectChanged =
-      updates.subject !== undefined && updates.subject !== ticket.subject;
+      // Ticket must still be open
+      if (ticket.status !== "open") {
+        return res.status(403).json({
+          success: false,
+          message:
+            "This ticket can no longer be edited because work has already started.",
+        });
+      }
 
-    const descriptionChanged =
-      updates.description !== undefined &&
-      updates.description !== ticket.description;
+      // Users cannot modify workflow fields
+      if (
+        req.body.status !== undefined ||
+        req.body.resolution !== undefined ||
+        req.body.resolvedBy !== undefined ||
+        req.body.resolvedAt !== undefined ||
+        req.body.reopenedCount !== undefined
+      ) {
+        return res.status(403).json({
+          success: false,
+          message:
+            "You are not allowed to update the ticket workflow.",
+        });
+      }
 
-    if (subjectChanged || descriptionChanged) {
-      const aiMeta = await analyzeTicket(
-        updates.subject ?? ticket.subject,
-        updates.description ?? ticket.description,
-      );
+      let aiRequired = false;
 
-      ticket.aiMeta = aiMeta;
+      if (
+        req.body.subject !== undefined &&
+        req.body.subject.trim() !== ticket.subject
+      ) {
+        ticket.subject = req.body.subject.trim();
+        aiRequired = true;
+      }
+
+      if (
+        req.body.description !== undefined &&
+        req.body.description.trim() !== ticket.description
+      ) {
+        ticket.description = req.body.description.trim();
+        aiRequired = true;
+      }
+
+      if (aiRequired) {
+        ticket.aiMeta = await analyzeTicket(
+          ticket.subject,
+          ticket.description
+        );
+      }
+
+      await ticket.save();
+
+      return res.status(200).json({
+        success: true,
+        message: "Ticket updated successfully.",
+        data: ticket,
+      });
     }
 
-    // Update editable fields
-    if (updates.subject !== undefined) ticket.subject = updates.subject;
+    /*
+    |--------------------------------------------------------------------------
+    | ADMIN / AGENT WORKFLOW
+    |--------------------------------------------------------------------------
+    */
 
-    if (updates.description !== undefined)
-      ticket.description = updates.description;
+    const { status, resolution } = req.body;
 
-    if (updates.status !== undefined) ticket.status = updates.status;
+    // Prevent editing original ticket content
+    if (
+      req.body.subject !== undefined ||
+      req.body.description !== undefined
+    ) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "Original ticket content cannot be modified.",
+      });
+    }
+
+    // Status update
+    if (status !== undefined) {
+      ticket.status = status;
+    }
+
+    // Closing a ticket
+    if (status === "closed") {
+      if (!resolution || !resolution.trim()) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Resolution is required before closing the ticket.",
+        });
+      }
+
+      ticket.resolution = resolution.trim();
+      ticket.resolvedBy = req.user._id;
+      ticket.resolvedAt = new Date();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Future: Reopen Ticket
+    |--------------------------------------------------------------------------
+    |
+    | When implementing reopen:
+    |
+    | if (
+    |   ticket.status === "closed" &&
+    |   status === "in-progress"
+    | ) {
+    |   ticket.reopenedCount += 1;
+    | }
+    |
+    | Keep existing resolution history.
+    |
+    */
 
     await ticket.save();
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
+      message: "Ticket updated successfully.",
       data: ticket,
     });
   } catch (error) {

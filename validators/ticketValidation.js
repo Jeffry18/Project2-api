@@ -37,6 +37,11 @@ export const updateTicketSchema = z.object({
       "in-progress",
       "closed"
     ])
-    .optional()
+    .optional(),
+
+  resolution: z
+    .string()
+    .max(5000)
+    .optional(),
 
 });
