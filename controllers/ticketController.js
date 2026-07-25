@@ -1,5 +1,6 @@
 import Ticket from "../models/Ticket.js";
 import { analyzeTicket } from "../services/aiService.js";
+import { calculateUrgency } from "../utils/urgencyCalculator.js";
 
 export const createTicket = async (req, res, next) => {
   try {
@@ -32,9 +33,7 @@ export const createTicket = async (req, res, next) => {
 export const getTickets = async (req, res, next) => {
   try {
     const page = Number(req.query.page) || 1;
-
     const limit = Math.min(Number(req.query.limit) || 10, 50);
-
     const skip = (page - 1) * limit;
 
     const { status, category, sentiment, search } = req.query;
@@ -43,7 +42,7 @@ export const getTickets = async (req, res, next) => {
       organizationId: req.user.organizationId,
     };
 
-    // Users can only view tickets they created
+    // Users can only view their own tickets
     if (req.user.role === "user") {
       query.createdBy = req.user._id;
     }
@@ -58,12 +57,12 @@ export const getTickets = async (req, res, next) => {
       query["aiMeta.category"] = category;
     }
 
-    // Filter by sentiment
+    // Filter by AI sentiment
     if (sentiment) {
       query["aiMeta.sentiment"] = sentiment;
     }
 
-    // Search subject and description
+    // Search by subject or description
     if (search) {
       query.$or = [
         {
@@ -72,7 +71,6 @@ export const getTickets = async (req, res, next) => {
             $options: "i",
           },
         },
-
         {
           description: {
             $regex: search,
@@ -82,32 +80,42 @@ export const getTickets = async (req, res, next) => {
       ];
     }
 
+    // Fetch all matching tickets
     const tickets = await Ticket.find(query)
-
       .populate("createdBy", "name email")
+      .populate("assignedTo", "name email")
+      .populate("resolvedBy", "name email");
 
-      .populate("resolvedBy", "name email")
+    // Calculate dynamic urgency
+    const enhancedTickets = tickets.map((ticket) => {
+      const ticketObject = ticket.toObject();
 
-      .sort({ createdAt: -1 })
+      ticketObject.currentUrgency = calculateUrgency(ticket);
 
-      .skip(skip)
+      return ticketObject;
+    });
 
-      .limit(limit);
+    // Sort by urgency, then newest
+    enhancedTickets.sort((a, b) => {
+      if (b.currentUrgency !== a.currentUrgency) {
+        return b.currentUrgency - a.currentUrgency;
+      }
 
-    const totalTickets = await Ticket.countDocuments(query);
+      return new Date(b.createdAt) - new Date(a.createdAt);
+    });
+
+    // Paginate after sorting
+    const paginatedTickets = enhancedTickets.slice(skip, skip + limit);
+
+    const totalTickets = enhancedTickets.length;
 
     res.status(200).json({
       success: true,
-
       page,
-
       limit,
-
       totalTickets,
-
       totalPages: Math.ceil(totalTickets / limit),
-
-      data: tickets,
+      data: paginatedTickets,
     });
   } catch (error) {
     next(error);

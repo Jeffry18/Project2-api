@@ -29,6 +29,12 @@ const ticketSchema = new mongoose.Schema(
       default: null,
     },
 
+    assignedTo: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -41,9 +47,14 @@ const ticketSchema = new mongoose.Schema(
       required: true,
     },
 
-    reopenedCount: {
+    reopenCount: {
       type: Number,
       default: 0,
+    },
+
+    lastStatusChange: {
+      type: Date,
+      default: Date.now,
     },
 
     aiMeta: {
@@ -84,5 +95,7 @@ const ticketSchema = new mongoose.Schema(
 ticketSchema.index({ organizationId: 1, status: 1 });
 
 ticketSchema.index({ organizationId: 1, createdBy: 1 });
+
+ticketSchema.index({ organizationId: 1, assignedTo: 1,});
 
 export default mongoose.model("Ticket", ticketSchema);
